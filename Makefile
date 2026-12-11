@@ -5,8 +5,8 @@ CPPFLAGS += -Ivendor/monocypher
 # but the dialect, warning and include flags are appended unconditionally so
 # they cannot be lost by accident. Note that CFLAGS given on the make command
 # line replaces all of these; add -Isrc -Ivendor/monocypher yourself then.
-CFLAGS  += -std=c99 -Wall -Wextra -Wpedantic -Isrc
 CFLAGS  ?= -O2
+CFLAGS  += -std=c99 -Wall -Wextra -Wpedantic -Isrc
 LDFLAGS ?=
 
 SRC_DIR := src

@@ -47,23 +47,37 @@ static void test_passphrase(void)
     static const unsigned char tab_words[] = "one\ttwo\tthree\tfour";
     static const unsigned char bad[] = "one two three f\x80ur";
     char *out = NULL;
+    size_t words = 0;
 
-    CHECK(normalize_passphrase(good, sizeof(good) - 1, &out) == 0);
+    CHECK(normalize_passphrase(good, sizeof(good) - 1, &out, &words) ==
+          PASS2KEY_PASSPHRASE_OK);
+    CHECK(words == 4);
     CHECK(strcmp(out, "correct horse battery staple") == 0);
     free(out);
     out = NULL;
 
-    CHECK(normalize_passphrase(tab_words, sizeof(tab_words) - 1, &out) == 0);
+    CHECK(normalize_passphrase(tab_words, sizeof(tab_words) - 1, &out,
+                               &words) == PASS2KEY_PASSPHRASE_OK);
+    CHECK(words == 4);
     CHECK(strcmp(out, "one two three four") == 0);
     free(out);
     out = NULL;
 
-    CHECK(normalize_passphrase(short_pass, sizeof(short_pass) - 1, &out) != 0);
-    CHECK(normalize_passphrase(bad, sizeof(bad) - 1, &out) != 0);
-    CHECK(normalize_passphrase((const unsigned char *)"", 0, &out) != 0);
-    CHECK(normalize_passphrase((const unsigned char *)"\t\t  \t", 5, &out) != 0);
+    CHECK(normalize_passphrase(short_pass, sizeof(short_pass) - 1, &out,
+                               &words) ==
+          PASS2KEY_PASSPHRASE_TOO_FEW_WORDS);
+    CHECK(words == 3);
+    CHECK(out == NULL);
+
+    CHECK(normalize_passphrase(bad, sizeof(bad) - 1, &out, &words) ==
+          PASS2KEY_PASSPHRASE_INVALID_BYTE);
+    CHECK(normalize_passphrase((const unsigned char *)"", 0, &out, &words) ==
+          PASS2KEY_PASSPHRASE_EMPTY);
+    CHECK(normalize_passphrase((const unsigned char *)"\t\t  \t", 5, &out,
+                               &words) == PASS2KEY_PASSPHRASE_EMPTY);
     CHECK(normalize_passphrase((const unsigned char *)"one two\x01 three four",
-                               19, &out) != 0);
+                               19, &out, &words) ==
+          PASS2KEY_PASSPHRASE_INVALID_BYTE);
 }
 
 static void test_fingerprint_parsing(void)

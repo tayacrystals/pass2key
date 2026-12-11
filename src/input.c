@@ -185,8 +185,9 @@ int normalize_email(const char *input, char **output)
     return 0;
 }
 
-int normalize_passphrase(const unsigned char *input, size_t input_len,
-                         char **output)
+PassphraseStatus normalize_passphrase(const unsigned char *input,
+                                      size_t input_len, char **output,
+                                      size_t *word_count)
 {
     size_t start;
     size_t end;
@@ -196,19 +197,23 @@ int normalize_passphrase(const unsigned char *input, size_t input_len,
     int in_word = 0;
     char *result;
 
+    *output = NULL;
+    if (word_count != NULL)
+        *word_count = 0;
+
     trim_blanks(input, input_len, &start, &end);
 
     if (start == end)
-        return -1;
+        return PASS2KEY_PASSPHRASE_EMPTY;
 
     for (i = start; i < end; i++) {
         if (!is_blank(input[i]) && !printable_ascii(input[i]))
-            return -1;
+            return PASS2KEY_PASSPHRASE_INVALID_BYTE;
     }
 
     result = (char *)malloc(end - start + 1);
     if (result == NULL)
-        return -1;
+        return PASS2KEY_PASSPHRASE_NOMEM;
 
     for (i = start; i < end; i++) {
         unsigned char c = input[i];
@@ -231,17 +236,21 @@ int normalize_passphrase(const unsigned char *input, size_t input_len,
     result[out_len] = '\0';
     lowercase_ascii(result, out_len);
 
+    if (word_count != NULL)
+        *word_count = words;
+
     if (words < 4) {
         crypto_wipe(result, end - start + 1);
         free(result);
-        return -1;
+        return PASS2KEY_PASSPHRASE_TOO_FEW_WORDS;
     }
 
     *output = result;
-    return 0;
+    return PASS2KEY_PASSPHRASE_OK;
 }
 
-int read_passphrase(unsigned char **output, size_t *output_len)
+int read_passphrase(const char *prompt_text, unsigned char **output,
+                    size_t *output_len)
 {
     unsigned char *line = NULL;
     size_t len = 0;
@@ -274,7 +283,9 @@ int read_passphrase(unsigned char **output, size_t *output_len)
                 prompt_owned = 1;
             }
         }
-        if (fputs("Passphrase: ", prompt) == EOF || fflush(prompt) != 0) {
+        if (fputs(prompt_text != NULL ? prompt_text : "Passphrase: ",
+                  prompt) == EOF ||
+            fflush(prompt) != 0) {
             result = -1;
             goto finish;
         }
@@ -353,8 +364,8 @@ finish:
 #if !defined(_WIN32)
     if (interactive) {
         restore_terminal();
-        (void)fputc('\n', stderr);
-        (void)fflush(stderr);
+        (void)fputc('\n', prompt);
+        (void)fflush(prompt);
     }
 #endif
     if (prompt_owned)

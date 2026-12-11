@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/resource.h>
@@ -34,8 +35,11 @@ static void usage(FILE *stream)
             "       pass2key --selftest\n"
             "\n"
             "Derive a deterministic certify-only OpenPGP primary key from an\n"
-            "email address and a passphrase. The passphrase is read from the\n"
-            "terminal and is not echoed.\n"
+            "email address and a passphrase. The passphrase must use printable\n"
+            "ASCII and contain at least four words separated by spaces or tabs;\n"
+            "case and spacing are normalized. Four words is the minimum; five\n"
+            "or more are recommended. On a terminal it is read without echo and\n"
+            "prompted for twice.\n"
             "\n"
             "  --public              output the public key only\n"
             "  --expect FINGERPRINT  fail without output unless the fingerprint matches\n"
@@ -43,7 +47,7 @@ static void usage(FILE *stream)
             "  -h, --help            show this help\n"
             "\n"
             "If standard input is not a terminal the passphrase is read from it\n"
-            "without a prompt; otherwise it is prompted for with echo disabled.\n"
+            "once, without a prompt or confirmation; use --expect to detect a typo.\n"
             "\n"
             "Exit status: 0 success, 2 usage error, 1 any other failure\n"
             "(including a fingerprint mismatch and an invalid passphrase).\n");
@@ -126,19 +130,79 @@ static void print_fingerprint(FILE *stream,
     fputc('\n', stream);
 }
 
+static int load_passphrase(const char *label, const char *prompt,
+                           char **normalized, size_t *word_count)
+{
+    unsigned char *raw = NULL;
+    size_t raw_len = 0;
+    PassphraseStatus normalized_status;
+    int read_status;
+
+    *normalized = NULL;
+    if (word_count != NULL)
+        *word_count = 0;
+
+    read_status = read_passphrase(prompt, &raw, &raw_len);
+    if (read_status != 0) {
+        if (read_status == -3)
+            fprintf(stderr, "pass2key: no %s was provided\n", label);
+        else if (read_status == -2)
+            fprintf(stderr, "pass2key: cannot read the %s\n", label);
+        else if (read_status == -5)
+            fprintf(stderr,
+                    "pass2key: cannot disable terminal echo; refusing to read the %s\n",
+                    label);
+        else
+            fprintf(stderr, "pass2key: cannot prompt for the %s\n", label);
+        return -1;
+    }
+
+    normalized_status = normalize_passphrase(raw, raw_len, normalized,
+                                             word_count);
+    crypto_wipe(raw, raw_len + 1);
+    free(raw);
+
+    switch (normalized_status) {
+    case PASS2KEY_PASSPHRASE_OK:
+        return 0;
+    case PASS2KEY_PASSPHRASE_EMPTY:
+        fprintf(stderr, "pass2key: no %s was provided\n", label);
+        return -1;
+    case PASS2KEY_PASSPHRASE_INVALID_BYTE:
+        fprintf(stderr,
+                "pass2key: %s contains a non-printable or non-ASCII byte; only printable ASCII is allowed\n",
+                label);
+        return -1;
+    case PASS2KEY_PASSPHRASE_TOO_FEW_WORDS: {
+        size_t count = word_count != NULL ? *word_count : 0;
+
+        fprintf(stderr,
+                "pass2key: %s has %zu word%s; at least 4 are required\n",
+                label, count, count == 1 ? "" : "s");
+        return -1;
+    }
+    case PASS2KEY_PASSPHRASE_NOMEM:
+        fprintf(stderr, "pass2key: out of memory while reading the %s\n",
+                label);
+        return -1;
+    default:
+        fprintf(stderr, "pass2key: cannot process the %s\n", label);
+        return -1;
+    }
+}
+
 int main(int argc, char **argv)
 {
     Options options;
     char *email = NULL;
     char *passphrase = NULL;
-    unsigned char *raw_passphrase = NULL;
-    size_t raw_passphrase_len = 0;
+    char *confirmation = NULL;
+    size_t word_count = 0;
     uint8_t expected[PASS2KEY_FINGERPRINT_LEN];
     uint8_t fingerprint[PASS2KEY_FINGERPRINT_LEN];
     uint8_t seed[32];
     Buffer packets = {0};
     int status = 1;
-    int read_status;
     int i;
 
     harden_process();
@@ -188,25 +252,23 @@ int main(int argc, char **argv)
         return 2;
     }
 
-    read_status = read_passphrase(&raw_passphrase, &raw_passphrase_len);
-    if (read_status != 0) {
-        if (read_status == -3)
-            fprintf(stderr, "pass2key: no passphrase was provided\n");
-        else if (read_status == -2)
-            fprintf(stderr, "pass2key: cannot read the passphrase\n");
-        else if (read_status == -5)
-            fprintf(stderr,
-                    "pass2key: cannot disable terminal echo; refusing to read the passphrase\n");
-        else
-            fprintf(stderr, "pass2key: cannot prompt for the passphrase\n");
+    if (load_passphrase("passphrase", "Passphrase (4+ Diceware words): ",
+                        &passphrase, &word_count) != 0)
         goto done;
-    }
 
-    if (normalize_passphrase(raw_passphrase, raw_passphrase_len,
-                             &passphrase) != 0) {
-        fprintf(stderr,
-                "pass2key: invalid passphrase: use printable ASCII with at least four words\n");
-        goto done;
+    if (isatty(STDIN_FILENO)) {
+        if (load_passphrase("confirmation passphrase",
+                            "Confirm passphrase: ", &confirmation,
+                            &word_count) != 0)
+            goto done;
+        if (strcmp(passphrase, confirmation) != 0) {
+            fprintf(stderr,
+                    "pass2key: passphrases do not match; no key derived\n");
+            goto done;
+        }
+        crypto_wipe(confirmation, strlen(confirmation) + 1);
+        free(confirmation);
+        confirmation = NULL;
     }
 
     fprintf(stderr, "Calculating your key, this takes several minutes...\n");
@@ -244,9 +306,10 @@ done:
     if (packets.data != NULL)
         crypto_wipe(packets.data, packets.cap);
     buffer_free(&packets);
-    if (raw_passphrase != NULL) {
-        crypto_wipe(raw_passphrase, raw_passphrase_len + 1);
-        free(raw_passphrase);
+    if (confirmation != NULL) {
+        /* +1 covers the terminating NUL, which normalize_passphrase allocates. */
+        crypto_wipe(confirmation, strlen(confirmation) + 1);
+        free(confirmation);
     }
     if (passphrase != NULL) {
         /* +1 covers the terminating NUL, which normalize_passphrase allocates. */

@@ -15,11 +15,14 @@ pass2key you@example.org > key.asc
 gpg --import key.asc
 ```
 
-`pass2key` prompts for the passphrase with terminal echo disabled. If standard
-input is not a terminal it reads the passphrase from standard input instead and
-says so on standard error; there is no prompt then. That is how scripts feed it,
-but note that `echo passphrase | pass2key ...` leaves the passphrase in your
-shell history, so prefer a here-document or a file with restricted permissions.
+`pass2key` prompts for the passphrase twice with terminal echo disabled: once
+with `Passphrase (4+ Diceware words):` and once with `Confirm passphrase:`. The
+derivation starts only if the two normalized entries match. If standard input
+is not a terminal it reads the passphrase once from standard input instead and
+says so on standard error; there is no prompt or confirmation then. That is how
+scripts feed it, but note that `echo passphrase | pass2key ...` leaves the
+passphrase in your shell history, so prefer a here-document or a file with
+restricted permissions. Scripts should use `--expect` to detect a typo.
 
 Options:
 
@@ -33,7 +36,7 @@ Options:
 
 Exit status: `0` on success, `2` for a usage error (unknown option, missing or
 malformed argument, invalid email) and `1` for every other failure, including
-an invalid passphrase and a `--expect` mismatch.
+an invalid passphrase, a confirmation mismatch and a `--expect` mismatch.
 
 Requirements at run time: a 64-bit POSIX system with at least 4 GiB of free
 memory. Derivation is deliberately slow; expect it to take several minutes. Pressing
